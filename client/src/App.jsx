@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { getTasks, createTask as createTaskApi, updateTask as updateTaskApi, deleteTask as deleteTaskApi } from "./services/api";
 
 const priorityMeta = {
   high: { label: "High", dot: "bg-red-500", badge: "bg-red-50 text-red-700 ring-red-200" },
@@ -62,13 +63,9 @@ function load(key, fallback) {
   }
 }function App() {
   const [view, setView] = useState("overview");
-  const [tasks, setTasks] = useState(() => load("tasks", [
-    { id: 1, title: "Prepare for interview", priority: "high", done: false, project: "Career", due: "Today", estimate: "45m" },
-    { id: 2, title: "Buy groceries", priority: "low", done: true, project: "Personal", due: "Today", estimate: "20m" },
-    { id: 3, title: "Finish project report", priority: "high", done: false, project: "Productivity Assistant", due: "Tomorrow", estimate: "1h 30m" },
-    { id: 4, title: "Revise JavaScript array methods", priority: "medium", done: false, project: "Learning", due: "Tomorrow", estimate: "30m" },
-    { id: 5, title: "Plan next build session", priority: "medium", done: true, project: "Productivity Assistant", due: "Today", estimate: "15m" },
-  ]));
+ const [tasks, setTasks] = useState([]);
+const [tasksLoading, setTasksLoading] = useState(true);
+const [tasksError, setTasksError] = useState("");
   const [notes, setNotes] = useState(() => load("notes", [
     { id: 1, title: "React concepts", body: "Components, props, state. map renders lists, filter selects from lists.", tag: "Learning", pinned: true },
     { id: 2, title: "Project roadmap", body: "Auth → tasks API → notes → calendar → AI layer → deployment.", tag: "Product", pinned: false },
@@ -96,8 +93,20 @@ function load(key, fallback) {
     if (!timerRunning) return;
     const id = setInterval(() => setSecondsLeft((s) => Math.max(0, s - 1)), 1000);
     return () => clearInterval(id);
-  }, [timerRunning]); 
-  useEffect(() => { localStorage.setItem("tasks", JSON.stringify(tasks)); }, [tasks]);
+  }, [timerRunning]);
+  useEffect(() => {
+  async function loadTasks() {
+    try {
+      const data = await getTasks();
+      setTasks(data);
+    } catch (error) {
+      setTasksError("Could not load tasks. Is the backend running on port 5000?");
+    } finally {
+      setTasksLoading(false);
+    }
+  }
+  loadTasks();
+}, []);
 useEffect(() => { localStorage.setItem("notes", JSON.stringify(notes)); }, [notes]);
 useEffect(() => { localStorage.setItem("events", JSON.stringify(events)); }, [events]);
 
@@ -123,18 +132,43 @@ useEffect(() => { localStorage.setItem("events", JSON.stringify(events)); }, [ev
     const rank = { high: 0, medium: 1, low: 2 };
     return rank[a.priority] - rank[b.priority];
   });
-
-  function addTask() {
-    if (newTitle.trim() === "") return;
-    setTasks([...tasks, { id: Date.now(), title: newTitle, priority: newPriority, done: false, project: "Inbox", due: "Today", estimate: "30m" }]);
+async function addTask() {
+  if (newTitle.trim() === "") return;
+  try {
+    const created = await createTaskApi({
+      title: newTitle,
+      priority: newPriority,
+      project: "Inbox",
+      due: "Today",
+      estimate: "30m",
+    });
+    setTasks([...tasks, created]);
     setNewTitle("");
+    setTasksError("");
+  } catch (error) {
+    setTasksError("Could not add the task. Is the backend running?");
   }
-  function toggleTask(id) {
-    setTasks(tasks.map((t) => (t.id === id ? { ...t, done: !t.done } : t)));
+}
+
+async function toggleTask(id) {
+  const task = tasks.find((t) => t.id === id);
+  if (!task) return;
+  try {
+    const updated = await updateTaskApi(id, { done: !task.done });
+    setTasks(tasks.map((t) => (t.id === id ? updated : t)));
+  } catch (error) {
+    setTasksError("Could not update the task. Is the backend running?");
   }
-  function deleteTask(id) {
+}
+
+async function deleteTask(id) {
+  try {
+    await deleteTaskApi(id);
     setTasks(tasks.filter((t) => t.id !== id));
+  } catch (error) {
+    setTasksError("Could not delete the task. Is the backend running?");
   }
+}
   function addNote() {
     if (noteTitle.trim() === "") return;
     setNotes([{ id: Date.now(), title: noteTitle, body: noteBody || "No details yet.", tag: "Inbox", pinned: false }, ...notes]);
@@ -279,6 +313,16 @@ useEffect(() => { localStorage.setItem("events", JSON.stringify(events)); }, [ev
 
         <main className="flex-1 overflow-y-auto px-4 py-6 md:px-8 md:py-8">
           <div key={view} className="rise mx-auto max-w-4xl">
+            {tasksLoading && (
+  <p className="mb-4 rounded-xl border border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-500">
+    Loading tasks from the server…
+  </p>
+)}
+{tasksError && (
+  <p className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
+    {tasksError}
+  </p>
+)}
             {view === "overview" && (
               <>
                 <div className="flex flex-wrap items-end justify-between gap-6">
